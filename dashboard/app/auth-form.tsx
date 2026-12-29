@@ -1,5 +1,6 @@
 'use client';
 
+import Brand from './brand';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input } from 'antd';
 import { ClientError, clientJSON } from '@/lib/client';
@@ -94,6 +95,7 @@ export default function AuthForm({ change = false }: { change?: boolean }) {
   }
 
   return <main className="auth-page"><div className="auth-card">
+    <div className="brand"><Brand /></div>
     <h1>{change ? 'ตั้งรหัสผ่านใหม่' : 'เข้าสู่ระบบ'}</h1>
     <p className="muted">{change
       ? 'ต้องเปลี่ยนรหัสผ่านเริ่มต้นก่อนอ่านประวัติหรือส่งแจ้งเตือน การเปลี่ยนรหัสจะออกจากระบบบน session อื่นทั้งหมด'

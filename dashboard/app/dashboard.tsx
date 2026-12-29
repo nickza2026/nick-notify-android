@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, DatePicker, Descriptions, Empty, Modal, Select, Skeleton, Statistic, Table, Tag, Timeline } from 'antd';
+import { Alert, Button, DatePicker, Descriptions, Empty, Grid, Modal, Select, Skeleton, Statistic, Table, Tag, Timeline } from 'antd';
 import type { TableColumnsType } from 'antd';
 import dayjs from 'dayjs';
+import { historyTime } from '@/lib/protocol';
 import { clientJSON } from '@/lib/client';
 import { beginNextPage, finishNextPage, historyGeneration, historyReady } from '@/lib/history-pagination';
 import { acknowledgementIdentity, ackLabel, bangkokDate, count, dateBounds, formatTime, importanceLabel, providerLabel, statuses, type AlertDetail, type AlertSummary, type HistoryResponse, type Importance, type StatsResponse, type StatusFilter } from '@/lib/protocol';
@@ -20,12 +21,17 @@ async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
   return clientJSON<T>(url, undefined, undefined, signal);
 }
 
-function Time({ value, compact = false }: { value: string | null | undefined; compact?: boolean }) {
-  const parsed = value ? new Date(value) : null;
-  const label = compact && parsed && !Number.isNaN(parsed.getTime())
-    ? new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(parsed)
-    : formatTime(value);
-  return <time dateTime={value || undefined} title={compact ? formatTime(value) : undefined}>{label}</time>;
+function Time({ value }: { value: string | null | undefined }) {
+  return <time dateTime={value || undefined}>{formatTime(value)}</time>;
+}
+
+function HistoryTime({ value }: { value: string }) {
+  const time = historyTime(value);
+  if (!time) return <>ไม่ทราบเวลา</>;
+  return <time className="time-cell" dateTime={value} title={formatTime(value)}>
+    <strong>{time.clock} น.</strong>
+    <small>{time.date}</small>
+  </time>;
 }
 
 function ImportanceBadge({ importance }: { importance: Importance }) {
@@ -36,12 +42,12 @@ function Summary({ stats, state, error }: { stats: StatsResponse | null; state: 
   const cards = [
     { title: 'เหตุการณ์ทั้งหมด', number: stats?.total_alerts, note: 'ตามช่วงเวลาที่เลือก' },
     { title: 'ผู้ให้บริการรับคำขอ', number: stats?.provider_accepted, note: 'ไม่ยืนยันว่าอุปกรณ์ได้รับหรือส่งเสียง' },
-    { title: 'ส่งไม่สำเร็จ / ไม่ทราบผล', number: `${count(stats?.provider_failed)} / ${count(stats?.delivery_unknown)}`, note: 'แยกจำนวนปฏิเสธและผลที่ไม่ทราบ' },
-    { title: 'มีรายงานแตะ / รอรายงาน', number: `${count(stats?.acknowledged)} / ${count(stats?.pending_ack)}`, note: 'มีอย่างน้อยหนึ่งเครื่องรายงาน ไม่ได้หมายถึงครบทุกเครื่อง' },
-    { title: 'จำนวนการแตะที่รายงาน', number: stats?.ack_action_count, note: 'นับ client_action_id ไม่ซ้ำข้ามเหตุการณ์ แยกต่อเครื่อง' },
+    { title: 'ส่งไม่สำเร็จ / ไม่ทราบผล', number: `${count(stats?.provider_failed)} / ${count(stats?.delivery_unknown)}`, note: 'คำขอที่ถูกปฏิเสธ / ยังไม่ทราบผล' },
+    { title: 'มีรายงานแตะ / รอรายงาน', number: `${count(stats?.acknowledged)} / ${count(stats?.pending_ack)}`, note: 'นับเมื่อมีอย่างน้อยหนึ่งเครื่องรายงาน' },
+    { title: 'จำนวนการแตะที่รายงาน', number: stats?.ack_action_count, note: 'นับการแตะที่ไม่ซ้ำกันแยกตามเครื่อง' },
   ];
   return <section aria-labelledby="summary-title" className="section">
-    <div className="section-heading"><div><h2 id="summary-title">ภาพรวมตามช่วงเวลา</h2><p>ภาพรวมไม่ใช้ตัวกรองสถานะของรายการ</p></div></div>
+    <div className="section-heading"><div><h2 id="summary-title">ภาพรวมตามช่วงเวลา</h2><p>รวมทุกสถานะในช่วงวันที่เลือก</p></div></div>
     {state === 'error' && <Alert type="error" showIcon message={error + (stats ? ' — ตัวเลขเดิมอาจไม่เป็นปัจจุบัน' : '')} />}
     <div className="summary-grid">{cards.map((card) => <article className="summary-card" key={card.title}>
       {state === 'loading' && !stats ? <Skeleton active title paragraph={{ rows: 1 }} /> : <Statistic title={card.title} value={typeof card.number === 'string' ? card.number : count(card.number)} />}
@@ -111,24 +117,44 @@ export default function Dashboard({ demo }: { demo: boolean }) {
   const previousFocus = useRef<HTMLElement | null>(null);
   const seq = useRef(0);
   const pagination = useRef(historyGeneration(0));
+  const compact = Grid.useBreakpoint().md === false;
   const tableWrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (compact) return;
     // Ant Table owns horizontal overflow on .ant-table-content when scroll.x is set.
     const scroller = tableWrap.current?.querySelector<HTMLElement>('.ant-table-content');
     scroller?.setAttribute('tabindex', '0');
     scroller?.setAttribute('role', 'region');
     scroller?.setAttribute('aria-label', 'ตารางประวัติการแจ้งเตือน เลื่อนแนวนอนได้');
-  }, [historyState, items]);
+  }, [historyState, items, compact]);
 
-  const columns: TableColumnsType<AlertSummary> = [
-    { title: 'เวลาสร้าง (UTC+7)', dataIndex: 'created_at', key: 'created_at', width: 170, render: (value: string) => <span className="time-cell"><Time value={value} compact /></span> },
-    { title: 'การแจ้งเตือน', key: 'message', width: 330, render: (_, item) => <div className="message-cell"><strong className="clamp">{item.title}</strong><span className="clamp">{item.message}</span><ImportanceBadge importance={item.importance} /></div> },
-    { title: 'ผลผู้ให้บริการ', key: 'provider', width: 190, render: (_, item) => <Tag color={item.status === 'provider_failed' ? 'error' : item.status === 'provider_accepted' ? 'success' : 'warning'}>{providerLabel(item)}</Tag> },
-    { title: 'การรับทราบ', key: 'ack', width: 175, render: (_, item) => <div className="ack-cell"><Tag color={item.acknowledged_at || (item.ack_count ?? 0) > 0 ? 'success' : 'default'}>{ackLabel(item)}</Tag><small>จำนวนแตะ: {count(item.ack_count)}</small></div> },
-    { title: 'รายละเอียด', key: 'detail', width: 125, render: (_, item) => <Button onClick={(event) => {
+  const messageCell = (item: AlertSummary) => <div className="message-cell"><strong className="clamp">{item.title}</strong><span className="clamp">{item.message}</span><ImportanceBadge importance={item.importance} /></div>;
+  const providerCell = (item: AlertSummary) => <Tag color={item.status === 'provider_failed' ? 'error' : item.status === 'provider_accepted' ? 'success' : 'warning'}>{providerLabel(item)}</Tag>;
+  const ackCell = (item: AlertSummary) => <div className="ack-cell">
+    <Tag color={item.acknowledged_at || (item.ack_count ?? 0) > 0 ? 'success' : 'default'}>{ackLabel(item)}</Tag>
+    {item.acknowledged_at && <><small>รับทราบครั้งแรก</small><HistoryTime value={item.acknowledged_at} /></>}
+    <small>จำนวนแตะ: {count(item.ack_count)}</small>
+  </div>;
+  const detailCell = (item: AlertSummary) => <Button onClick={(event) => {
       previousFocus.current = event.currentTarget; setSelectedId(item.alert_id);
-    }}>ดูรายละเอียด<span className="sr-only"> {item.title}</span></Button> },
+    }}>ดูรายละเอียด<span className="sr-only"> {item.title}</span></Button>;
+
+  const columns: TableColumnsType<AlertSummary> = compact ? [{
+    title: 'การแจ้งเตือน (UTC+7)', key: 'event',
+    render: (_, item) => <div className="event-stack">
+      <div><small className="muted">สร้างเมื่อ</small><HistoryTime value={item.created_at} /></div>
+      {messageCell(item)}
+      <div>{providerCell(item)}</div>
+      {ackCell(item)}
+      {detailCell(item)}
+    </div>,
+  }] : [
+    { title: 'เวลาสร้าง (UTC+7)', dataIndex: 'created_at', key: 'created_at', width: 170, render: (value: string) => <HistoryTime value={value} /> },
+    { title: 'การแจ้งเตือน', key: 'message', width: 330, render: (_, item) => messageCell(item) },
+    { title: 'ผลผู้ให้บริการ', key: 'provider', width: 190, render: (_, item) => providerCell(item) },
+    { title: 'รับทราบ (UTC+7)', key: 'ack', width: 175, render: (_, item) => ackCell(item) },
+    { title: 'รายละเอียด', key: 'detail', width: 125, render: (_, item) => detailCell(item) },
   ];
 
   const refresh = useCallback(() => {
@@ -198,14 +224,14 @@ export default function Dashboard({ demo }: { demo: boolean }) {
   return <main className="shell">
     {demo && <Alert className="demo-banner" type="warning" showIcon message="ข้อมูลสาธิต — ไม่ใช่ประวัติการส่งจริง" role="status" />}
     <header className="page-header">
-      <div><span className="eyebrow">ศูนย์ปฏิบัติการ · อ่านอย่างเดียว</span><h1>ประวัติการแจ้งเตือน</h1><p>ตรวจสอบผลการส่งคำขอและการแตะรับทราบที่รายงานจากอุปกรณ์ ข้อมูลการรับคำขอไม่ยืนยันว่าอุปกรณ์ส่งเสียงแล้ว</p></div>
+      <div><span className="eyebrow">ศูนย์ปฏิบัติการ · อ่านอย่างเดียว</span><h1>ประวัติการแจ้งเตือน</h1><p>ติดตามผลการส่งและการรับทราบจากแต่ละเครื่อง การรับคำขอยังไม่ยืนยันว่าเครื่องส่งเสียงแล้ว</p></div>
       <div className="refresh-group"><Button onClick={refresh}>รีเฟรชข้อมูล</Button><span className="muted" aria-live="polite">{lastFetched ? <>ดึงรายการล่าสุด: <Time value={lastFetched} /> (เวลาบนอุปกรณ์นี้)</> : 'ยังไม่ได้ดึงรายการ'}</span></div>
     </header>
     <section className="filter-panel" aria-label="ตัวกรองรายการ"><form onSubmit={applyFilters}><div className="filter-fields"><label>ตั้งแต่วันที่ <DatePicker aria-label="ตั้งแต่วันที่" value={draftFrom ? dayjs(draftFrom) : null} format="DD/MM/YYYY" onChange={(date) => setDraftFrom(date ? date.format('YYYY-MM-DD') : '')} allowClear /></label><label>ถึงวันที่ <DatePicker aria-label="ถึงวันที่" value={draftTo ? dayjs(draftTo) : null} format="DD/MM/YYYY" onChange={(date) => setDraftTo(date ? date.format('YYYY-MM-DD') : '')} allowClear /></label><label>สถานะรายการ <Select aria-label="สถานะรายการ" value={draftStatus} onChange={(value: StatusFilter) => setDraftStatus(value)} options={statuses.map((status) => ({ value: status, label: statusNames[status] }))} /></label></div><div className="filter-actions"><Button htmlType="submit" type="primary">ใช้ตัวกรอง</Button><Button onClick={clearFilters}>ล้างตัวกรอง</Button></div>{filterError && <Alert type="error" showIcon message={filterError} />}</form></section>
     <Summary stats={stats} state={statsState} error={statsError} />
     <section className="section history-section" aria-labelledby="history-title"><div className="section-heading"><div><h2 id="history-title">รายการแจ้งเตือน</h2><p>เรียงจากใหม่ไปเก่า · {statusNames[filter.status]}</p></div><span className="loaded-count" aria-live="polite">{historyState === 'loading' && items.length === 0 ? 'กำลังโหลดรายการ…' : `โหลดแล้ว ${count(items.length)} รายการ`}</span></div>
       {(historyState === 'error' || historyState === 'page-error') && <Alert type="error" showIcon message={historyError + (items.length > 0 ? ' — แสดงรายการเดิมซึ่งอาจไม่เป็นปัจจุบัน' : '')} />}
-      <div className="table-wrap" ref={tableWrap}><Table<AlertSummary> rowKey="alert_id" columns={columns} dataSource={items} pagination={false} loading={historyState === 'loading' && items.length === 0} scroll={{ x: 990 }} locale={{ emptyText: <Empty description={historyState === 'error' ? 'โหลดรายการไม่สำเร็จ' : filter.status === 'all' ? 'ยังไม่มีประวัติในช่วงเวลานี้' : 'ไม่พบรายการที่ตรงกับตัวกรอง'} /> }} /></div>
+      <div className="table-wrap" ref={tableWrap}><Table<AlertSummary> rowKey="alert_id" columns={columns} dataSource={items} pagination={false} loading={historyState === 'loading' && items.length === 0} scroll={compact ? undefined : { x: 990 }} locale={{ emptyText: <Empty description={historyState === 'error' ? 'โหลดรายการไม่สำเร็จ' : filter.status === 'all' ? 'ยังไม่มีประวัติในช่วงเวลานี้' : 'ไม่พบรายการที่ตรงกับตัวกรอง'} /> }} /></div>
       {cursor && items.length > 0 && <div className="load-more"><Button onClick={loadMore} loading={historyState === 'loading'} disabled={historyState === 'error'}>{historyState === 'page-error' ? 'ลองโหลดเพิ่มเติมอีกครั้ง' : 'โหลดเพิ่มเติม'}</Button></div>}
     </section>
     {selectedId && <Detail id={selectedId} onClose={closeDetail} />}

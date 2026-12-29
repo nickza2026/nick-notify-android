@@ -27,6 +27,13 @@ import java.util.concurrent.Executor
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
 class AlertImportanceTest {
+    @Test fun eventTimeUsesBangkokMidnightAndBuddhistYear() {
+        val instant = java.time.Instant.parse("2026-12-31T17:00:05Z")
+        val label = MainActivity.recordedTime(instant.toEpochMilli())
+        assertTrue(label.startsWith("01 "))
+        assertTrue(label.endsWith("2570 • 00:00:05 น. (UTC+7)"))
+    }
+
     private lateinit var context: Context
     private val defaultUrgentPlayer = AlarmNotifications.playUrgent
     private var urgentSounds = 0

@@ -54,6 +54,14 @@ import java.util.concurrent.Executor
 /** Local-first test screen. No server API key or Firebase credentials in source. */
 class MainActivity : Activity() {
     companion object {
+        private val eventTime = java.time.format.DateTimeFormatter
+            .ofPattern("dd MMM yyyy • HH:mm:ss", java.util.Locale.forLanguageTag("th-TH"))
+            .withChronology(java.time.chrono.ThaiBuddhistChronology.INSTANCE)
+            .withZone(java.time.ZoneId.of("Asia/Bangkok"))
+
+        internal fun recordedTime(millis: Long): String =
+            eventTime.format(java.time.Instant.ofEpochMilli(millis)) + " น. (UTC+7)"
+
         internal var authLookup: (String) -> ClientApi.AuthConfig? = { ClientApi.authConfig(it) }
         internal var authExecutor: Executor = Executor { Thread(it, "notify-auth-config").start() }
         internal fun resetAuthDiscovery() {
@@ -62,6 +70,9 @@ class MainActivity : Activity() {
         }
     }
     private lateinit var status: TextView
+    private lateinit var warning: TextView
+    private lateinit var summary: TextView
+    private lateinit var acknowledgeButton: Button
     private lateinit var active: TextView
     private lateinit var remote: TextView
     private lateinit var sound: TextView
@@ -105,109 +116,84 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         AlarmVolume.recoverOnOpen(this)
         updater = UpdateClient(applicationContext)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 40, 32, 40)
-            setBackgroundColor(Color.rgb(247, 248, 250))
+        fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+        fun rounded(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
         }
+        val navy = Color.parseColor("#132D48")
+        val teal = Color.parseColor("#006D68")
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F1F5F9"))
             addView(layout)
             setOnApplyWindowInsetsListener { _, insets ->
                 @Suppress("DEPRECATION")
-                layout.setPadding(32, insets.systemWindowInsetTop + 24, 32, insets.systemWindowInsetBottom + 24)
+                layout.setPadding(insets.systemWindowInsetLeft + dp(16), insets.systemWindowInsetTop + dp(16),
+                    insets.systemWindowInsetRight + dp(16), insets.systemWindowInsetBottom + dp(32))
                 insets
             }
         })
-        fun text(value: String, size: Float = 16f, parent: LinearLayout = layout): TextView = TextView(this).apply {
-            text = value; textSize = size; setTextColor(Color.rgb(25, 35, 50))
-            setPadding(0, 12, 0, 12); parent.addView(this)
+        var group = layout
+        fun text(value: String, size: Float = 15f, parent: LinearLayout = group) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(if (size >= 18) navy else Color.parseColor("#40566B"))
+            if (size >= 18) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(0, dp(4), 0, dp(4))
+            parent.addView(this)
         }
-        fun button(label: String, parent: LinearLayout = layout, action: () -> Unit) = Button(this).apply {
-            text = label; isAllCaps = false; setOnClickListener { action() }
-            parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
+        fun button(label: String, parent: LinearLayout = group, action: () -> Unit) = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 16f
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x26006D68), rounded(Color.parseColor("#E6F4F2"), 12), null)
+            setTextColor(teal)
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { action() }
+            parent.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        val title = text("Notify Alarm", 30f)
-        text("Pixel 6 Pro · Android alarm PoC", 16f)
-        text("เมื่อเริ่มทดสอบ เสียงจะวนจนกดรับทราบทั้งหมด ระวังระดับเสียงก่อนเริ่ม ไม่ใช่ระบบที่รับประกันการปลุกทุกสถานะ")
-        status = text("กำลังตรวจสิทธิ์…")
-        active = text("", 18f)
-        sound = text("เสียงที่ใช้: ${AlarmSoundSettings.label(this)}")
-        button("เลือกเสียงปลุก") { chooseSound() }
-        button("อนุญาตการแจ้งเตือน") { requestNotifications() }
-        button("ตั้งค่าแบตเตอรี่ / การทำงานเบื้องหลัง") {
-            openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        fun card(color: Int = Color.WHITE) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(color, 20)
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            layout.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        button("ตั้งค่าระดับเสียงปลุก") { openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) }
-        text("วิกฤตและด่วนใช้เสียงปลุก จึงดังแม้เครื่องอยู่โหมดเงียบหรือสั่น แต่ถ้า Do Not Disturb ห้าม Alarms (เช่น Total silence) Android จะปิดเสียงนี้ แอปปิด DND แทนผู้ใช้ไม่ได้ ให้อนุญาตสิทธิ์ DND และเลือกอนุญาต Alarms ใน Settings ของระบบ")
-        button("อนุญาตสิทธิ์ Do Not Disturb ให้แอปนี้") {
-            openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
-        button("เปิด Settings ระบบ — ค้นหา Do Not Disturb / Allow Alarms") {
-            openSettings(Intent(Settings.ACTION_SETTINGS))
-        }
-        volumeSettingsButton = button(volumeButtonLabel(AlarmVolume.enabled(this), AlarmVolume.minimum(this))) {
-            configureVolume()
-        }
-        button("ตั้งค่า channel การปลุก") {
-            AlarmNotifications.channel(this)
-            openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmNotifications.CHANNEL_ID))
-        }
-        button("ตั้งค่า channel เร่งด่วน") {
-            AlarmNotifications.channel(this, AlertImportance.URGENT)
-            openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmNotifications.URGENT_CHANNEL_ID))
-        }
-        button("ทดสอบเสียงวนจนกดรับทราบ") {
-            if (!notificationsEnabled()) {
-                Toast.makeText(this, "กรุณาอนุญาตแจ้งเตือนก่อนเริ่มทดสอบ", Toast.LENGTH_LONG).show()
-                requestNotifications()
-            } else {
-                AlertDialog.Builder(this)
-                    .setTitle("เริ่มเสียงปลุกวน?")
-                    .setMessage("เสียงจะไม่หยุดเอง กรุณาตรวจระดับเสียง และกดรับทราบเพื่อหยุด")
-                    .setNegativeButton("ยกเลิก", null)
-                    .setPositiveButton("เริ่มทดสอบ") { _, _ ->
-                        val ok = AlarmEngine.trigger(this, "test-${UUID.randomUUID()}",
-                            "ทดสอบแจ้งเตือนตู้ดับ", "นี่คือเหตุการณ์ทดสอบ ไม่ใช่ข้อมูลจากตู้จริง")
-                        if (!ok) Toast.makeText(this, "เริ่มปลุกไม่ได้ ตรวจสถานะด้านล่าง", Toast.LENGTH_LONG).show()
-                        updateStatus()
-                    }.show()
+        fun section(title: String) {
+            val container = card()
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
             }
+            lateinit var toggle: Button
+            toggle = button("+   " + title, container) {
+                val open = body.visibility == View.GONE
+                body.visibility = if (open) View.VISIBLE else View.GONE
+                toggle.text = (if (open) "−   " else "+   ") + title
+            }
+            toggle.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            container.addView(body)
+            group = body
         }
-        val acknowledgeButton = button("รับทราบทั้งหมด / หยุดเสียง") {
+        text("Notify Alarm", 26f).apply {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(R.drawable.ic_alarm)?.apply { setTint(teal) }, null, null, null)
+            compoundDrawablePadding = dp(10)
+        }
+        group = card(navy)
+        text("เหตุการณ์รอรับทราบ").setTextColor(Color.parseColor("#A6EAE1"))
+        summary = text("", 26f).apply { setTextColor(Color.WHITE) }
+        acknowledgeButton = button("รับทราบทั้งหมด / หยุดเสียง") {
             AlarmEngine.acknowledgeAll(this)
             updateStatus()
-        }.apply { setTextColor(Color.rgb(150, 0, 0)); minimumHeight = 130 }
-        layout.removeView(acknowledgeButton)
-        layout.addView(acknowledgeButton, layout.indexOfChild(title) + 1)
-        button("ลองเริ่มเสียงเหตุการณ์ค้างอีกครั้ง") {
-            val pending = AlarmStore.criticalActive(this).firstOrNull()
-            if (pending == null) {
-                Toast.makeText(this, "ไม่มีเหตุการณ์เสียงปลุกค้าง", Toast.LENGTH_SHORT).show()
-            } else {
-                AlarmEngine.trigger(this, pending.id, pending.title, pending.message)
-                updateStatus()
-            }
         }
-        text("อัปเดตแอป", 22f)
-        text("รุ่นปัจจุบัน ${packageManager.getPackageInfo(packageName, 0).versionName} (${updater.installedCode()})")
-        updateMessage = text("ตรวจรุ่นด้วยตนเองจาก GitHub สาธารณะ ไม่มีการใช้ token บัญชี")
-        button("ตรวจรุ่นอัปเดต") { updateTask { client, ticket -> client.check(ticket) } }
-        button("ดาวน์โหลดและตรวจสอบ APK") { updateTask { client, ticket -> client.download(ticket) } }
-        button("ติดตั้งรุ่นที่ตรวจแล้ว") { startUpdateInstall() }
-        text("Android จะขอสิทธิ์ติดตั้งจากแหล่งนี้และให้ยืนยันอีกครั้ง การติดตั้งอาจขัดจังหวะเสียงปลุก; แอปจะไม่เปิดตัวติดตั้งเองเมื่อกลับจาก Settings และไม่ยืนยันความสำเร็จจนเห็นรุ่นใหม่ หลังอนุญาตสิทธิ์ให้กดติดตั้งอีกครั้ง เหตุการณ์สำคัญที่เข้ามาระหว่างยืนยันในระบบอาจยังถูกขัดจังหวะได้")
-        text("Remote API / FCM", 22f)
-        val firebaseConfigured = FirebaseApp.getApps(this).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
-        remote = text(if (firebaseConfigured)
-            "มี Firebase config ใน APK แล้ว — กดปุ่มด้านล่างเพื่อขอ FCM token ยังไม่ได้ยืนยันการรับ push จริง"
-            else "ยังไม่ได้ตั้งค่า Firebase — ทดสอบเสียงในเครื่องได้ แต่ยังไม่พร้อมรับเหตุการณ์จาก server")
-        button("ตรวจการตั้งค่า Firebase / คัดลอก token") { inspectFirebase() }
-        val accountPrimary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        layout.addView(accountPrimary, layout.indexOfChild(acknowledgeButton) + 1)
-        text("บัญชี Google สำหรับรับแจ้งเตือน", 22f, accountPrimary)
+        warning = text("").apply { setTextColor(Color.parseColor("#FFDC99")) }
+        active = text("").apply { setTextColor(Color.WHITE) }
+        val accountPrimary = card()
+        group = accountPrimary
+        text("บัญชีรับแจ้งเตือน", 20f)
         googleLoginButton = button("Sign in with Google", accountPrimary) { googleLogin() }
         accountStatus = text(ClientRegistration.status(this), parent = accountPrimary)
         accountMessage = text("กำลังเตรียมการเข้าสู่ระบบ…", parent = accountPrimary)
@@ -246,6 +232,7 @@ class MainActivity : Activity() {
         passwordInput = input("รหัสผ่าน", true)
         deviceInput = input("ชื่อเครื่อง เช่น โทรศัพท์ของฉัน")
         passwordLoginButton = button("เข้าสู่ระบบด้วยรหัสผ่านเดิม", accountSettings) { login() }
+        section("จัดการอุปกรณ์และออกจากระบบ")
         button("ตรวจสอบ / ส่งลงทะเบียนอีกครั้ง") {
             requestFirebaseRegistration()
             accountTask { session ->
@@ -290,7 +277,67 @@ class MainActivity : Activity() {
             accountStatus.text = ClientRegistration.status(this)
         }
         text("เครื่องอื่นที่ใช้บัญชีเดียวกันลงทะเบียนแยกกัน การออกจากระบบมีผลกับ push ครั้งถัดไป ไม่ลบรายการรับทราบและไม่หยุดเสียงที่กำลังเล่น")
-        text("การรับทราบกลับ server", 22f)
+        section("เสียงปลุกและการทดสอบ")
+        sound = text("")
+        button("เลือกเสียงปลุก") { chooseSound() }
+        text("เสียงทดสอบจะวนจนกดรับทราบ โปรดตรวจระดับเสียงก่อนเริ่ม แอปไม่รับประกันการปลุกในทุกสถานะ")
+        button("ทดสอบเสียงวนจนกดรับทราบ") {
+            if (!notificationsEnabled()) {
+                Toast.makeText(this, "กรุณาอนุญาตแจ้งเตือนก่อนเริ่มทดสอบ", Toast.LENGTH_LONG).show()
+                requestNotifications()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("เริ่มเสียงปลุกวน?")
+                    .setMessage("เสียงจะไม่หยุดเอง กรุณาตรวจระดับเสียง และกดรับทราบเพื่อหยุด")
+                    .setNegativeButton("ยกเลิก", null)
+                    .setPositiveButton("เริ่มทดสอบ") { _, _ ->
+                        val ok = AlarmEngine.trigger(this, "test-${UUID.randomUUID()}",
+                            "ทดสอบแจ้งเตือนตู้ดับ", "นี่คือเหตุการณ์ทดสอบ ไม่ใช่ข้อมูลจากตู้จริง")
+                        if (!ok) Toast.makeText(this, "เริ่มปลุกไม่ได้ ตรวจสถานะด้านล่าง", Toast.LENGTH_LONG).show()
+                        updateStatus()
+                    }.show()
+            }
+        }
+        button("ลองเริ่มเสียงเหตุการณ์ค้างอีกครั้ง") {
+            val pending = AlarmStore.criticalActive(this).firstOrNull()
+            if (pending == null) {
+                Toast.makeText(this, "ไม่มีเหตุการณ์เสียงปลุกค้าง", Toast.LENGTH_SHORT).show()
+            } else {
+                AlarmEngine.trigger(this, pending.id, pending.title, pending.message)
+                updateStatus()
+            }
+        }
+        section("สิทธิ์และการตั้งค่าระบบ")
+        status = text("กำลังตรวจสิทธิ์…")
+        button("อนุญาตการแจ้งเตือน") { requestNotifications() }
+        button("ตั้งค่าแบตเตอรี่ / การทำงานเบื้องหลัง") {
+            openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        button("ตั้งค่าระดับเสียงปลุก") { openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+        text("วิกฤตและด่วนใช้เสียงปลุก จึงดังแม้เครื่องอยู่โหมดเงียบหรือสั่น แต่ถ้า Do Not Disturb ห้าม Alarms (เช่น Total silence) Android จะปิดเสียงนี้ แอปปิด DND แทนผู้ใช้ไม่ได้ ให้อนุญาตสิทธิ์ DND และเลือกอนุญาต Alarms ใน Settings ของระบบ")
+        button("อนุญาตสิทธิ์ Do Not Disturb ให้แอปนี้") {
+            openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+        button("เปิด Settings ระบบ — ค้นหา Do Not Disturb / Allow Alarms") {
+            openSettings(Intent(Settings.ACTION_SETTINGS))
+        }
+        volumeSettingsButton = button(volumeButtonLabel(AlarmVolume.enabled(this), AlarmVolume.minimum(this))) {
+            configureVolume()
+        }
+        button("ตั้งค่า channel การปลุก") {
+            AlarmNotifications.channel(this)
+            openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmNotifications.CHANNEL_ID))
+        }
+        button("ตั้งค่า channel เร่งด่วน") {
+            AlarmNotifications.channel(this, AlertImportance.URGENT)
+            openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmNotifications.URGENT_CHANNEL_ID))
+        }
+        section("สถานะการส่งคำรับทราบ")
+
         ackStatus = text("กำลังตรวจคิว Ack…")
         button("ลองส่ง Ack ที่ค้างอีกครั้ง") {
             try { AckSync.enqueue(this) } catch (_: Exception) {
@@ -299,6 +346,19 @@ class MainActivity : Activity() {
             updateStatus()
         }
         text("รับทราบหยุดเสียงทันทีโดยไม่รอเน็ต สำหรับเหตุการณ์ใหม่ที่ server แนบ HTTPS Ack route แอปจะจัดคิวส่งเมื่อระบบอนุญาต และแสดงแยกเมื่อ server ยืนยันแล้ว เหตุการณ์รุ่นเก่า/ทดสอบในเครื่องอาจไม่มีช่องทางส่งกลับ ไม่มี full-screen alarm หรือเริ่มเสียงอัตโนมัติหลัง reboot")
+        section("การเชื่อมต่อ Firebase")
+        val firebaseConfigured = FirebaseApp.getApps(this).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
+        remote = text(if (firebaseConfigured)
+            "มี Firebase config ใน APK แล้ว — กดปุ่มด้านล่างเพื่อขอ FCM token ยังไม่ได้ยืนยันการรับ push จริง"
+            else "ยังไม่ได้ตั้งค่า Firebase — ทดสอบเสียงในเครื่องได้ แต่ยังไม่พร้อมรับเหตุการณ์จาก server")
+        button("ตรวจการตั้งค่า Firebase / คัดลอก token") { inspectFirebase() }
+        section("อัปเดตแอป")
+        text("รุ่นปัจจุบัน ${packageManager.getPackageInfo(packageName, 0).versionName} (${updater.installedCode()})")
+        updateMessage = text("ตรวจรุ่นด้วยตนเองจาก GitHub สาธารณะ ไม่มีการใช้ token บัญชี")
+        button("ตรวจรุ่นอัปเดต") { updateTask { client, ticket -> client.check(ticket) } }
+        button("ดาวน์โหลดและตรวจสอบ APK") { updateTask { client, ticket -> client.download(ticket) } }
+        button("ติดตั้งรุ่นที่ตรวจแล้ว") { startUpdateInstall() }
+        text("Android จะขอสิทธิ์ติดตั้งจากแหล่งนี้และให้ยืนยันอีกครั้ง การติดตั้งอาจขัดจังหวะเสียงปลุก; แอปจะไม่เปิดตัวติดตั้งเองเมื่อกลับจาก Settings และไม่ยืนยันความสำเร็จจนเห็นรุ่นใหม่ หลังอนุญาตสิทธิ์ให้กดติดตั้งอีกครั้ง เหตุการณ์สำคัญที่เข้ามาระหว่างยืนยันในระบบอาจยังถูกขัดจังหวะได้")
         val existing = ClientAccount.session(this)
         val remembered = ClientAccount.rememberedSetup(this)
         serverInput.setText(ClientOnboarding.initialBase(existing?.base ?: remembered.first))
@@ -464,10 +524,29 @@ class MainActivity : Activity() {
             "ยกเว้น battery optimization: ${if (power.isIgnoringBatteryOptimizations(packageName)) "ใช่" else "ยังไม่ยืนยัน / ตรวจใน Settings"}\n" +
             "สถานะ engine: ${AlarmStore.status(this)}"
         val records = AlarmStore.active(this)
-        active.text = if (records.isEmpty()) "ไม่มีเหตุการณ์ที่ยังไม่รับทราบ" else
-            "ยังไม่รับทราบ ${records.size} เหตุการณ์\n" + records.joinToString("\n") {
-                "• ${when (it.importance) { AlertImportance.NORMAL -> "ปกติ"; AlertImportance.URGENT -> "เร่งด่วน"; AlertImportance.CRITICAL -> "สำคัญ" }}: ${it.title}"
+        val pending = records.isNotEmpty()
+        summary.text = if (pending) records.size.toString() + " เหตุการณ์" else "ไม่มีเหตุการณ์ค้าง"
+        if (acknowledgeButton.tag != pending) {
+            acknowledgeButton.tag = pending
+            acknowledgeButton.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.parseColor(if (pending) "#C32F40" else "#DDF4F0"))
+            acknowledgeButton.setTextColor(if (pending) Color.WHITE else Color.parseColor("#115954"))
+        }
+        warning.text = listOfNotNull(
+            if (!notificationsEnabled()) "ปิดการแจ้งเตือนอยู่ • ตรวจสิทธิ์และการตั้งค่าระบบ" else null,
+            if (DndCheck.blocksAlarms(this)) "โหมดห้ามรบกวนกำลังปิดกั้นเสียงปลุก" else null,
+            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == 0) "ระดับเสียงปลุกเป็นศูนย์" else null
+        ).joinToString("\n")
+        warning.visibility = if (warning.text.isEmpty()) View.GONE else View.VISIBLE
+        active.visibility = if (pending) View.VISIBLE else View.GONE
+        active.text = records.joinToString("\n\n") {
+            val level = when (it.importance) {
+                AlertImportance.NORMAL -> "ปกติ"
+                AlertImportance.URGENT -> "เร่งด่วน"
+                AlertImportance.CRITICAL -> "สำคัญ"
             }
+            "• $level: ${it.title}\nบันทึกเมื่อ ${recordedTime(it.createdAt)}"
+        }
         sound.text = "เสียงที่ใช้: ${AlarmSoundSettings.label(this)}\nเปลี่ยนแล้วมีผลเมื่อเริ่มเสียงครั้งถัดไป หากเล่นไม่ได้จะใช้เสียงสำรองของแอป"
         ackStatus.text = AckSync.status(this)
         accountStatus.text = ClientRegistration.status(this)

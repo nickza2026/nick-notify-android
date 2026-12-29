@@ -124,6 +124,19 @@ export function bangkokDate(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
+const historyClock = new Intl.DateTimeFormat('th-TH', {
+  timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+const historyDate = new Intl.DateTimeFormat('th-TH-u-ca-buddhist', {
+  timeZone: 'Asia/Bangkok', day: '2-digit', month: 'short', year: 'numeric',
+});
+
+export function historyTime(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  return { clock: historyClock.format(date), date: historyDate.format(date) };
+}
+
 export function formatTime(value: string | null | undefined): string {
   if (!value || !Number.isFinite(Date.parse(value))) return 'ไม่ทราบเวลา';
   return `${new Intl.DateTimeFormat('th-TH-u-ca-buddhist', { timeZone: 'Asia/Bangkok', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(value))} น. (UTC+7)`;

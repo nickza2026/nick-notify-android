@@ -1,5 +1,6 @@
 'use client';
 
+import Brand from './brand';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -37,7 +38,7 @@ export default function ConsoleShell({ username, authMode='password', children }
   return <div className="console">
     <a className="skip-link" href="#content">ข้ามไปเนื้อหา</a>
     <header className="site-header"><div className="header-inner">
-      <Link className="brand" href="/" aria-label="Notify หน้าประวัติ">Notify</Link>
+      <Link className="brand" href="/" aria-label="Notify หน้าประวัติ"><Brand /></Link>
       <nav className="main-nav" aria-label="เมนูหลัก">
         <Link href="/" aria-current={path === '/' ? 'page' : undefined}>ประวัติแจ้งเตือน</Link>
         <Link href="/test" aria-current={path === '/test' ? 'page' : undefined}>ส่งทดสอบ</Link>

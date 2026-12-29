@@ -1,6 +1,14 @@
+import { historyTime } from '../lib/protocol';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ackLabel, count, dateBounds, formatTime, historyQuery, importanceLabel, providerLabel, statsQuery, parseHistory, parseDetail, parseStats, localDashboardRequest } from '../lib/protocol';
+
+test('history shows seconds and rolls over at Bangkok midnight', () => {
+  const time = historyTime('2026-12-31T17:00:05Z');
+  assert.equal(time?.clock, '00:00:05');
+  assert.match(time?.date ?? '', /^01 .*2570$/);
+  assert.equal(historyTime('invalid'), null);
+});
 
 test('Bangkok local calendar dates become UTC midnight and exclusive next day', () => {
   assert.deepEqual(dateBounds('2026-10-19', '2026-10-20'), { from: '2026-10-18T17:00:00.000Z', to: '2026-10-20T17:00:00.000Z' });
